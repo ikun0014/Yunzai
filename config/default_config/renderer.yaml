@@ -1,2 +1,8 @@
 # 渲染后端, 默认为自动选择
 name:
+# 两个内置后端合计的最大并发截图数
+concurrency: 2
+# 排队上限，超出后本次截图返回失败
+queue_size: 32
+# 常驻模板及其文件监听的最大数量
+template_cache_size: 128

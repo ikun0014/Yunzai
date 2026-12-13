@@ -16,6 +16,7 @@
     "lint": "git ls-files '*.js'|xargs prettier --write --list-different"
   },
   "dependencies": {
+    "@icqqjs/icqq": "1.13.8",
     "art-template": "4.13.2",
     "chalk": "^6.0.1",
     "chokidar": "^6.0.0",
@@ -42,7 +43,6 @@
     "sqlite3": "npm:@karinjs/sqlite3@^0.4.3",
     "strip-ansi": "^7.2.0",
     "ulid": "^3.0.2",
-    "ws": "^8.23.1",
     "yaml": "^2.9.1"
   },
   "devDependencies": {

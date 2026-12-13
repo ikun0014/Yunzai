@@ -1,5 +1,6 @@
 import cfg from "../../lib/config/config.js"
 import PluginsLoader from "../../lib/plugins/loader.js"
+import Renderer from "../../lib/renderer/Renderer.js"
 import moment from "moment"
 
 export class status extends plugin {
@@ -26,10 +27,13 @@ export class status extends plugin {
         }),
       )
 
+    const memory = process.memoryUsage()
+    const mb = value => (value / 1024 / 1024).toFixed(1) + " MiB"
     const msg =
       `—— TRSS Yunzai v${cfg.package.version} ——\n` +
       `运行时间：${Bot.getTimeDiff()}\n` +
-      `内存使用：${(process.memoryUsage().rss / 1024 / 1024).toFixed(2)}MB\n` +
+      `进程内存：${mb(memory.rss)}，JS 堆：${mb(memory.heapUsed)}，外部内存：${mb(memory.external)}\n` +
+      `截图：运行 ${Renderer.active.size}，等待 ${Renderer.waiting.length}，模板 ${Renderer.templates.size}\n` +
       `系统版本：${process.platform} ${process.arch} ${process.version}\n\n` +
       this.botTime() +
       (await this.count())
@@ -90,10 +94,7 @@ export class status extends plugin {
       }
     } else {
       const d = moment()
-      for (let i = 0; i < 3; i++) {
-        date.push(d.format("YYYY MM DD").split(" "))
-        d.add(-86400000)
-      }
+      for (let i = 0; i < 3; i++) date.push(d.subtract(i, "day").format("YYYY MM DD").split(" "))
       date.push([d.format("YYYY"), d.format("MM")], [d.format("YYYY")], ["total"])
     }
 
@@ -120,42 +121,46 @@ export class status extends plugin {
       if (this.e.group_id) array.push({ text: "群", key: `group`, id: this.e.group_id })
     }
 
+    const dates = date.map(d => d.join(":"))
+    const totals = array.some(i => i.type === "keys")
+      ? await this.countEntities(cmd["消息"], dates)
+      : null
     for (const i of array) {
       if (i.id) {
         i.text += ` ${i.id}`
         i.key += `:${i.id}`
       }
       msg += `\n\n${i.text}`
-      for (let d of date) {
-        const key = `:${cmd["消息"]}:${i.key}:${d.join(":")}`
-        d = d.join("-")
-        if (d == "total") d = `总计 -------`
-        else d = `${d} ${"-".repeat(11 - d.length)}`
-        const ret = await this.redis(i.type, key)
-        msg += `\n${d} 收 ${ret.receive} 发 ${ret.send}`
+      const keys = dates.flatMap(d =>
+        ["receive", "send"].map(dir => `Yz:count:${dir}:${cmd["消息"]}:${i.key}:${d}`),
+      )
+      const values = i.type === "keys" ? keys.map(k => totals.get(k)) : await redis.mGet(keys)
+      for (const [index, d] of dates.entries()) {
+        const label =
+          d === "total" ? "总计 -------" : `${d.replaceAll(":", "-")} ${"-".repeat(11 - d.length)}`
+        msg += `\n${label} 收 ${values[index * 2] || 0} 发 ${values[index * 2 + 1] || 0}`
       }
     }
     return msg
   }
 
-  async redis(type, key) {
-    const ret = {}
-    for (const i of ["receive", "send"]) {
-      const k = `Yz:count:${i}${key}`
-      if (type == "keys") ret[i] = (await this.redisKeysLength(k)) || 0
-      else ret[i] = (await redis.get(k)) || 0
-    }
-    return ret
-  }
-
-  async redisKeysLength(MATCH) {
-    let cursor = 0,
-      length = 0
+  /** 一次游标遍历同时统计各日期的用户量和群量，不保留明细键。 */
+  async countEntities(type, dates) {
+    const totals = new Map()
+    let cursor = 0
     do {
-      const reply = await redis.scan(cursor, { MATCH, COUNT: 10000 })
+      const reply = await redis.scan(cursor, { MATCH: `Yz:count:*:${type}:*`, COUNT: 1000 })
       cursor = reply.cursor
-      length += reply.keys.length
+      for (const key of reply.keys) {
+        const match =
+          /^(Yz:count:(?:receive|send):[^:]+:(?:user|group)):.+:(total|\d{4}(?::\d{2}){0,2})$/.exec(
+            key,
+          )
+        if (!match || !dates.includes(match[2])) continue
+        const total = `${match[1]}:*:${match[2]}`
+        totals.set(total, (totals.get(total) || 0) + 1)
+      }
     } while (cursor != 0)
-    return length
+    return totals
   }
 }

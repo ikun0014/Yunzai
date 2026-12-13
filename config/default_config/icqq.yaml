@@ -1,0 +1,15 @@
+# 首次运行后编辑 config/config/icqq.yaml，重启生效。每个账号使用独立的数据目录。
+# accounts:
+#   - uin: 123456789
+#   - uin: 987654321
+#     platform: 1
+#     password: ""  # 可选，只在本地用户配置填写
+accounts: []
+
+# 公共 ICQQ 客户端选项，各账号可单独覆盖。3 为手表扫码登录，1 为安卓手机
+platform: 3
+data_dir: data/icqq
+ignore_self: true
+reconn_interval: 5
+# ver: ""
+# sign_api_addr: ""

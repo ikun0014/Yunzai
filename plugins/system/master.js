@@ -1,7 +1,7 @@
 import fs from "node:fs/promises"
 import { ulid } from "ulid"
 import YAML from "yaml"
-const code = {}
+const codes = new Map()
 const file = "config/config/other.yaml"
 export class master extends plugin {
   constructor() {
@@ -26,7 +26,7 @@ export class master extends plugin {
 
   code() {
     let msg = ""
-    for (const i in code) msg += `[${i}] ${code[i]}\n`
+    for (const [id, code] of codes) msg += `[${id}] ${code}\n`
     return this.reply(msg.trim() || "暂无验证码", true)
   }
 
@@ -40,29 +40,22 @@ export class master extends plugin {
     return fs.writeFile(file, doc.toString(), "utf8")
   }
 
-  master() {
+  async master() {
     if (this.e.isMaster) return this.reply(`[${this.e.user_id}] 已经为主人`, true)
 
-    code[`${this.e.self_id}:${this.e.user_id}`] = ulid()
-    logger.mark(
-      `${logger.cyan(`[${this.e.user_id}]`)} 设置主人验证码 ${logger.green(code[`${this.e.self_id}:${this.e.user_id}`])}`,
-    )
-    this.setContext("verify")
-    return this.reply(`[${this.e.user_id}] 请输入验证码`, true)
-  }
-
-  async verify() {
     const key = `${this.e.self_id}:${this.e.user_id}`
-    const verifyCode = code[key]
-    const verified = Boolean(verifyCode) && this.e.msg?.trim().toUpperCase() === verifyCode
-    delete code[key]
-    this.finish("verify")
-    if (verified) {
-      await this.edit(file, "masterQQ", this.e.user_id)
-      await this.edit(file, "master", `${this.e.self_id}:${this.e.user_id}`)
-      return this.reply(`[${this.e.user_id}] 设置主人完成`, true)
-    } else {
-      return this.reply("验证码错误", true)
-    }
+    const code = ulid()
+    codes.set(key, code)
+    logger.mark(`${logger.cyan(`[${this.e.user_id}]`)} 设置主人验证码 ${logger.green(code)}`)
+    const pending = this.awaitContext()
+    this.reply(`[${this.e.user_id}] 请输入验证码`, true)
+    const response = await pending
+    if (codes.get(key) !== code) return
+    codes.delete(key)
+    if (!response) return this.reply("操作超时已取消", true)
+    if (response.msg?.trim().toUpperCase() !== code) return response.reply("验证码错误", true)
+    await this.edit(file, "masterQQ", this.e.user_id)
+    await this.edit(file, "master", key)
+    return response.reply(`[${this.e.user_id}] 设置主人完成`, true)
   }
 }

@@ -3,7 +3,22 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import lodash from "lodash"
 
-export const messageMap = {}
+export const messageMap = Object.create(null)
+const loading = new Map()
+const writing = new Map()
+const idle = new Set()
+
+// 全局词条和正在写入的群不参与淘汰。读操作持有自己的 Map 引用。
+function touch(id) {
+  if (id === "global" || writing.has(id)) return
+  idle.delete(id)
+  idle.add(id)
+  if (idle.size > 128) {
+    const oldest = idle.values().next().value
+    idle.delete(oldest)
+    delete messageMap[oldest]
+  }
+}
 
 export class add extends plugin {
   constructor() {
@@ -38,6 +53,12 @@ export class add extends plugin {
 
   async init() {
     await Bot.mkdir(this.path)
+    // 热更新后旧模块仍在 Node 的模块缓存中，主动释放已读取的词条。
+    this.addCleanup(async () => {
+      await Promise.allSettled([...loading.values(), ...writing.values()])
+      idle.clear()
+      for (const key of Object.keys(messageMap)) delete messageMap[key]
+    })
   }
 
   /** 群号key */
@@ -51,8 +72,6 @@ export class add extends plugin {
     await this.getGroupId()
 
     if (!this.group_id) return this.reply("请先在群内触发消息，确定添加的群")
-
-    await this.initMessageMap()
 
     if (!this.checkAuth(await this.getAuthMember())) return false
     /** 获取关键词 */
@@ -85,21 +104,12 @@ export class add extends plugin {
 
   /** 私聊管理员操作只信任目标群查询返回的权限，不修改原消息成员对象 */
   async getAuthMember() {
-    if (this.e.isMaster || this.isGlobal || this.e.isGroup) return this.e.member
+    if (this.e.isMaster || this.isGlobal) return this.e.member
     const groupCfg = cfg.getGroup(this.e.self_id, this.group_id)
-    if (groupCfg.addLimit != 1 || groupCfg.addPrivate != 1) return this.e.member
+    if (groupCfg.addLimit != 1 || (!this.e.isGroup && groupCfg.addPrivate != 1))
+      return this.e.member
     try {
-      let groupId = this.group_id
-      const groups = this.e.bot.gl
-      if (groups && !groups.has(groupId))
-        for (const id of groups.keys())
-          if (String(id) === String(groupId)) {
-            groupId = id
-            break
-          }
-      const member = this.e.bot.pickGroup(groupId).pickMember(this.e.user_id)
-      if (typeof member.getInfo !== "function") return null
-      const info = await member.getInfo(true)
+      const info = await this.e.bot.getGroupMemberInfo(Number(this.group_id), this.e.user_id, true)
       if (!info || typeof info !== "object") return null
       if (!("role" in info || "is_admin" in info || "is_owner" in info)) return null
       return {
@@ -206,23 +216,22 @@ export class add extends plugin {
     this.finish("addContext")
     if (!context.message?.length) return this.reply("添加错误：没有添加内容")
 
-    if (!messageMap[this.group_id]) messageMap[this.group_id] = new Map()
-
-    /** 支持单个关键词添加多个 */
-    let message = messageMap[this.group_id].get(this.keyWord)
-    if (Array.isArray(message)) message.push(context.message)
-    else message = [context.message]
-    messageMap[this.group_id].set(this.keyWord, message)
-    if (message.length > 1) this.keyWord += `(${message.length})`
-
-    await this.saveJson()
+    await this.editMessages(() => this.appendMessage(context.message))
     return this.reply(`添加成功：${this.keyWord}`)
   }
 
-  async saveJson() {
-    const obj = {}
-    for (const [k, v] of messageMap[this.group_id]) obj[k] = v
+  appendMessage(content) {
+    /** 支持单个关键词添加多个 */
+    let message = this.messages.get(this.keyWord)
+    if (Array.isArray(message)) message.push(content)
+    else message = [content]
+    this.messages.set(this.keyWord, message)
+    if (message.length > 1) this.keyWord += `(${message.length})`
+    return this.saveJson()
+  }
 
+  async saveJson() {
+    const obj = Object.fromEntries(this.messages)
     await fs.writeFile(`${this.path}${this.group_id}.json`, JSON.stringify(obj, "", "\t"))
   }
 
@@ -239,10 +248,10 @@ export class add extends plugin {
   }
 
   getKeyWordMsg(keyWord) {
-    return [
-      ...(messageMap[this.group_id].get(keyWord) || []),
-      ...(messageMap.global.get(keyWord) || []),
-    ]
+    const local = this.messages.get(keyWord)
+    const global = messageMap.global.get(keyWord)
+    if (!local || !global) return local || global || []
+    return local.concat(global)
   }
 
   async getMessage() {
@@ -252,8 +261,9 @@ export class add extends plugin {
     await this.getGroupId()
     if (!this.group_id) return false
 
-    await this.initMessageMap()
-    await this.initGlobalMessageMap()
+    this.messages = await this.loadMessages(this.group_id)
+    if (!messageMap.global) await this.loadMessages("global")
+    if (!this.messages.size && !messageMap.global.size) return false
 
     this.keyWord = this.trimAlias(this.e.raw_message.trim())
 
@@ -265,7 +275,7 @@ export class add extends plugin {
           const keyWord = this.keyWord.slice(0, this.keyWord.length - index.length + i)
           msg = this.getKeyWordMsg(keyWord)
           if (msg.length) {
-            const n = index.slice(-i)
+            const n = index.slice(i)
             msg = msg[n - 1]
             if (msg) {
               this.keyWord = `${keyWord}(${n})`
@@ -291,35 +301,49 @@ export class add extends plugin {
     })
   }
 
-  /** 初始化已添加内容 */
-  async initMessageMap() {
-    if (messageMap[this.group_id]) return
-    messageMap[this.group_id] = new Map()
-
-    const path = `${this.path}${this.group_id}.json`
-    if (!(await Bot.fsStat(path))) return
-
-    try {
-      const message = JSON.parse(await fs.readFile(path, "utf8"))
-      for (const i in message) messageMap[this.group_id].set(i, message[i])
-    } catch (err) {
-      logger.error(`JSON 格式错误：${path} ${err}`)
+  /** 同一群首次收到多条消息时共用一次读取，不暴露尚未加载完成的空表。 */
+  async loadMessages(groupId) {
+    const id = String(groupId)
+    let messages = messageMap[id]
+    if (!messages) {
+      if (!loading.has(id)) {
+        const file = `${this.path}${id}.json`
+        const read = fs
+          .readFile(file, "utf8")
+          .then(data => new Map(Object.entries(JSON.parse(data))))
+          .catch(err => {
+            if (err.code !== "ENOENT") throw err
+            return new Map()
+          })
+          .then(map => (messageMap[id] = map))
+          .finally(() => loading.delete(id))
+        loading.set(id, read)
+      }
+      messages = await loading.get(id)
     }
+    touch(id)
+    return messages
   }
 
-  /** 初始化全局已添加内容 */
-  async initGlobalMessageMap() {
-    if (messageMap.global) return
-    messageMap.global = new Map()
-
-    const globalPath = `${this.path}global.json`
-    if (!(await Bot.fsStat(globalPath))) return
-
+  /** 同群的增删按顺序落盘，避免并发写入覆盖或淘汰未保存的数据。 */
+  async editMessages(edit) {
+    const id = String(this.group_id)
+    idle.delete(id)
+    const previous = writing.get(id)
+    const task = (previous || Promise.resolve())
+      .catch(() => {})
+      .then(async () => {
+        this.messages = await this.loadMessages(id)
+        return edit()
+      })
+    writing.set(id, task)
     try {
-      const message = JSON.parse(await fs.readFile(globalPath, "utf8"))
-      for (const i in message) messageMap.global.set(i, message[i])
-    } catch (err) {
-      logger.error(`JSON 格式错误：${globalPath} ${err}`)
+      return await task
+    } finally {
+      if (writing.get(id) === task) {
+        writing.delete(id)
+        touch(id)
+      }
     }
   }
 
@@ -332,37 +356,35 @@ export class add extends plugin {
     await this.getGroupId()
     if (!this.group_id || !this.checkAuth(await this.getAuthMember())) return false
 
-    await this.initMessageMap()
-
     this.getKeyWord()
     if (!this.keyWord) return this.reply("删除错误：没有关键词")
+    return this.reply(await this.editMessages(() => this.deleteMessage()))
+  }
 
-    if (messageMap[this.group_id].has(this.keyWord)) {
-      await Promise.allSettled(
-        messageMap[this.group_id].get(this.keyWord).map(this.delFile.bind(this)),
-      )
-      messageMap[this.group_id].delete(this.keyWord)
+  async deleteMessage() {
+    if (this.messages.has(this.keyWord)) {
+      await Promise.allSettled(this.messages.get(this.keyWord).map(this.delFile.bind(this)))
+      this.messages.delete(this.keyWord)
       await this.saveJson()
-      return this.reply(`删除成功：${this.keyWord}`)
-    } else {
-      const index = this.keyWord.match(/\d+$/)?.[0]
-      if (index)
-        for (let i = 0; i < index.length; i++) {
-          const keyWord = this.keyWord.slice(0, this.keyWord.length - index.length + i)
-          const msg = messageMap[this.group_id].get(keyWord)
-          if (msg) {
-            const n = index.slice(-i) - 1
-            if (msg[n]) {
-              await this.delFile(msg[n])
-              msg.splice(n, 1)
-              if (!msg.length) messageMap[this.group_id].delete(keyWord)
-              await this.saveJson()
-              return this.reply(`删除成功：${keyWord}(${n + 1})`)
-            }
+      return `删除成功：${this.keyWord}`
+    }
+    const index = this.keyWord.match(/\d+$/)?.[0]
+    if (index)
+      for (let i = 0; i < index.length; i++) {
+        const keyWord = this.keyWord.slice(0, this.keyWord.length - index.length + i)
+        const msg = this.messages.get(keyWord)
+        if (msg) {
+          const n = index.slice(i) - 1
+          if (msg[n]) {
+            await this.delFile(msg[n])
+            msg.splice(n, 1)
+            if (!msg.length) this.messages.delete(keyWord)
+            await this.saveJson()
+            return `删除成功：${keyWord}(${n + 1})`
           }
         }
-    }
-    return this.reply("删除错误：没有添加此关键词")
+      }
+    return "删除错误：没有添加此关键词"
   }
 
   async list() {
@@ -375,23 +397,17 @@ export class add extends plugin {
     await this.getGroupId()
     if (!this.group_id) return false
 
-    await this.initMessageMap()
+    const list = await this.loadMessages(this.group_id)
 
     const search = this.e.msg.replace(/^#(全局)?(消息|词条)/, "").trim()
     if (search.match(/^列表/)) page = search.replace(/^列表/, "") || 1
     else type = "search"
 
-    let list = messageMap[this.group_id]
-
-    if (lodash.isEmpty(list)) return this.reply("暂无消息")
+    if (!list.size) return this.reply("暂无消息")
 
     let arr = []
-    if (type == "list")
-      for (let [k, v] of messageMap[this.group_id])
-        arr.push({ key: k, val: v, num: arr.length + 1 })
-    else
-      for (let [k, v] of messageMap[this.group_id])
-        if (k.includes(search)) arr.push({ key: k, val: v, num: arr.length + 1 })
+    for (const [k, v] of list)
+      if (type === "list" || k.includes(search)) arr.push({ key: k, val: v, num: arr.length + 1 })
 
     let count = arr.length
     arr = arr.reverse()

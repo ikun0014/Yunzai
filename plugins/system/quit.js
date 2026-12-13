@@ -16,7 +16,7 @@ export class quit extends plugin {
     if (!other.autoQuit) return false
 
     const gml = await this.e.group.getMemberMap()
-    if ((!gml) instanceof Map) return false
+    if (!(gml instanceof Map) || !gml.size) return false
 
     /** 判断主人邀请不退群 */
     for (const qq of cfg.masterQQ)
@@ -26,7 +26,7 @@ export class quit extends plugin {
       }
 
     /** 自动退群 */
-    if (Array.from(gml).length <= other.autoQuit && !this.e.group.is_owner) {
+    if (gml.size <= other.autoQuit && !this.e.group.is_owner) {
       await this.reply("禁止拉群，已自动退出")
       logger.mark(`[自动退群] ${this.e.group_id}`)
       this.e.group.quit()

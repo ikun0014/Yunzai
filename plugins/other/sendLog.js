@@ -1,5 +1,4 @@
 import fs from "node:fs/promises"
-import lodash from "lodash"
 import moment from "moment"
 
 export class sendLog extends plugin {
@@ -44,33 +43,58 @@ export class sendLog extends plugin {
 
     const log = await this.getLog(logFile)
 
-    if (lodash.isEmpty(log)) return this.reply(`暂无相关日志：${type}`)
+    if (!log.length) return this.reply(`暂无相关日志：${type}`)
 
     return this.reply(
       await Bot.makeForwardArray([`最近${log.length}条${type}日志`, log.join("\n")]),
     )
   }
 
+  /** 从文件尾部按块读取，先按换行字节切分再解码，避免截断跨块的中文。 */
   async getLog(logFile) {
-    let log = await fs.readFile(logFile, "utf8")
-    log = log.split("\n")
-
-    if (this.keyWord) {
-      for (const i in log) if (!log[i].includes(this.keyWord)) delete log[i]
-    } else {
-      log = lodash.slice(log, (Number(this.lineNum) + 1) * -1)
+    const limit = this.keyWord ? this.maxNum : Math.min(Number(this.lineNum), this.maxNum)
+    const lines = []
+    let remaining = 1024 * 1024
+    const add = bytes => {
+      const length = Math.min(bytes.length, 64 * 1024, remaining - 1)
+      const line = bytes.toString("utf8", 0, length).replace(/[\r\uFFFD]$/, "")
+      if (!line || (this.keyWord && !line.includes(this.keyWord))) return
+      lines.push(line.replace(/\x1b\[[0-9;]*m/g, ""))
+      remaining -= length + 1
     }
-    log = log.reverse()
-
-    const tmp = []
-    for (let i of log) {
-      if (!i) continue
-      if (this.keyWord && tmp.length >= this.maxNum) return tmp
-      /* eslint-disable no-control-regex */
-      i = i.replace(/\x1b[[0-9;]*m/g, "")
-      i = i.replace(/\r|\n/, "")
-      tmp.push(i)
+    let file
+    try {
+      file = await fs.open(logFile, "r")
+      let end = (await file.stat()).size
+      const block = Buffer.allocUnsafe(64 * 1024)
+      let tail = Buffer.alloc(0)
+      while (end > 0 && lines.length < limit && remaining > 1) {
+        const length = Math.min(end, block.length)
+        end -= length
+        let offset = 0
+        while (offset < length) {
+          const { bytesRead } = await file.read(block, offset, length - offset, end + offset)
+          if (!bytesRead) return lines
+          offset += bytesRead
+        }
+        const chunk = Buffer.concat([block.subarray(0, length), tail])
+        let right = chunk.length
+        while (right > 0 && lines.length < limit && remaining > 1) {
+          const newline = chunk.lastIndexOf(10, right - 1)
+          if (newline < 0) break
+          add(chunk.subarray(newline + 1, right))
+          right = newline
+        }
+        // 超长单行只保留开头，避免没有换行的日志占满内存。
+        tail = chunk.subarray(0, Math.min(right, block.length))
+      }
+      if (lines.length < limit && remaining > 1) add(tail)
+      return lines
+    } catch (err) {
+      if (err.code === "ENOENT") return []
+      throw err
+    } finally {
+      await file?.close()
     }
-    return tmp
   }
 }

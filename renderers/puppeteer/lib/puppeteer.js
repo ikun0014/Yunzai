@@ -1,13 +1,11 @@
 import Renderer from "../../../lib/renderer/Renderer.js"
-import lodash from "lodash"
+import { pathToFileURL } from "node:url"
 import puppeteer from "puppeteer"
 import { ulid } from "ulid"
 import timers from "node:timers/promises"
 import fs from "node:fs/promises"
 // 暂时保留对原config的兼容
 import cfg from "../../../lib/config/config.js"
-
-const _path = process.cwd()
 
 export default class Puppeteer extends Renderer {
   constructor(config) {
@@ -17,15 +15,20 @@ export default class Puppeteer extends Renderer {
       render: "screenshot",
     })
     this.browser = false
-    this.lock = false
     this.browserInitPromise = null
+    this.closing = null
+    this.stopped = false
     this.shoting = []
+    this.pages = new Set()
     /** 截图数达到时重启浏览器 避免生成速度越来越慢 */
     this.restartNum = 100
     /** 截图次数 */
     this.renderNum = 0
     this.config = {
       headless: "new",
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
       args: ["--disable-gpu", "--disable-setuid-sandbox", "--no-sandbox", "--no-zygote"],
       ...config,
     }
@@ -47,15 +50,15 @@ export default class Puppeteer extends Renderer {
    * 初始化chromium
    */
   async browserInit() {
+    if (this.closing) await this.closing
+    if (this.stopped) return false
     if (this.browserInitPromise) return this.browserInitPromise
     if (this.browser) return this.browser
-    this.lock = true
     this.browserInitPromise = this.createBrowser()
     try {
       return await this.browserInitPromise
     } finally {
       this.browserInitPromise = null
-      this.lock = false
     }
   }
 
@@ -110,10 +113,13 @@ export default class Puppeteer extends Renderer {
       logger.info(`puppeteer Chromium 启动成功 ${this.browser.wsEndpoint()}`)
     }
 
-    /** 监听Chromium实例是否断开 */
-    this.browser.on("disconnected", () => this.restart(true))
-
-    return this.browser
+    const browser = this.browser
+    this.remote = connectFlag
+    this.lastRestart = this.renderNum
+    browser.once("disconnected", () => {
+      if (this.browser === browser) this.browser = false
+    })
+    return browser
   }
 
   /**
@@ -137,7 +143,8 @@ export default class Puppeteer extends Renderer {
 
   /** 执行已取得模板路径锁的截图 */
   async captureScreenshot(name, data) {
-    if (!(await this.browserInit())) return false
+    const browser = await this.browserInit()
+    if (!browser || this.stopped || this.browser !== browser) return false
     const pageHeight = data.multiPageHeight || 4000
 
     const savePath = this.dealTpl(name, data)
@@ -146,27 +153,27 @@ export default class Puppeteer extends Renderer {
     let buff = ""
     const start = Date.now()
 
-    let ret = []
+    const ret = []
     let page
     this.shoting.push(name)
 
     const puppeteerTimeout = this.puppeteerTimeout
     let overtime
     if (puppeteerTimeout > 0) {
-      // TODO 截图超时处理
       overtime = setTimeout(() => {
-        if (this.shoting.length) {
-          logger.error(`[图片生成][${name}] 截图超时，当前等待队列：${this.shoting.join(",")}`)
-          this.restart(true)
-          this.shoting = []
-        }
+        if (browser !== this.browser) return
+        logger.error(`[图片生成][${name}] 截图超时`)
+        if (page) page.close().catch(() => this.restart(true, browser))
+        else this.restart(true, browser)
       }, puppeteerTimeout)
     }
 
     try {
-      page = await this.browser.newPage()
+      page = await browser.newPage()
+      this.pages.add(page)
+      if (this.stopped || this.browser !== browser) return false
       const pageGotoParams = { ...this.pageGotoParams, ...data.pageGotoParams }
-      await page.goto(`file://${_path}${lodash.trim(savePath, ".")}`, pageGotoParams)
+      await page.goto(pathToFileURL(savePath).href, pageGotoParams)
       const body = (await page.$("#container")) || (await page.$("body"))
 
       // 计算页面高度
@@ -236,15 +243,20 @@ export default class Puppeteer extends Renderer {
       }
     } catch (err) {
       logger.error(`[图片生成][${name}] 图片生成失败`, err)
-      /** 关闭浏览器 */
-      this.restart(true)
-      ret = []
+      // 单页失败时等待其余截图完成，避免旧任务关闭新浏览器。
+      if (this.browser === browser) this.lastRestart = -Infinity
       return false
     } finally {
       if (overtime) clearTimeout(overtime)
-      if (page) await page.close().catch(err => logger.error(err))
+      if (page && !page.isClosed())
+        await page.close().catch(err => {
+          logger.error(err)
+          if (this.browser === browser) this.lastRestart = -Infinity
+        })
+      this.pages.delete(page)
       const index = this.shoting.indexOf(name)
       if (index !== -1) this.shoting.splice(index, 1)
+      this.restart()
     }
 
     if (ret.length === 0 || !ret[0]) {
@@ -252,26 +264,39 @@ export default class Puppeteer extends Renderer {
       return false
     }
 
-    this.restart()
     return data.multiPage ? ret : ret[0]
   }
 
-  /** 重启 */
-  restart(force = false) {
-    /** 截图超过重启数时，自动关闭重启浏览器，避免生成速度越来越慢 */
-    if (!this.browser?.close || this.lock) return
-    if (!force) if (this.renderNum % this.restartNum !== 0 || this.shoting.length > 0) return
-    logger.info(`puppeteer Chromium ${force ? "强制" : ""}关闭重启...`)
-    const browser = this.browser
+  /** 关闭结束后，下一次截图按需启动。跨过重启阈值的分页截图也会触发回收。 */
+  restart(force = false, browser = this.browser) {
+    if (!browser || this.browser !== browser) return this.closing
+    if (!force && this.renderNum - this.lastRestart < this.restartNum) return
+    if (!force && this.shoting.length) {
+      Renderer.draining = true
+      return
+    }
     this.browser = false
-    return this.stop(browser).then(() => this.browserInit())
+    this.closing = this.closeBrowser(browser).finally(() => {
+      this.closing = null
+    })
+    return this.closing
   }
 
-  async stop(browser) {
+  async closeBrowser(browser) {
     try {
-      await browser.close()
+      if (this.remote) {
+        // 外部 Chromium 可能被多个服务共用，只回收本进程创建的页面。
+        await Promise.allSettled(Array.from(this.pages, page => page.close()))
+        await browser.disconnect()
+      } else await browser.close()
     } catch (err) {
       logger.error("puppeteer Chromium 关闭错误", err)
     }
+  }
+
+  async stop() {
+    this.stopped = true
+    await this.browserInitPromise?.catch(() => {})
+    await this.restart(true)
   }
 }

@@ -3,7 +3,6 @@
 /logs
 /node_modules
 /plugins/*
-!/plugins/adapter
 !/plugins/system
 !/plugins/other
 /renderers/*/config.yaml

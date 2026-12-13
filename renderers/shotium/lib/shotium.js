@@ -50,6 +50,7 @@ export default class Shotium extends Renderer {
     }
     /** 截图次数 */
     this.renderNum = 0
+    this.lastRelease = 0
     /** 当前等待队列 */
     this.shoting = []
     /** daemon 模式下的连接 */
@@ -57,6 +58,7 @@ export default class Shotium extends Renderer {
     this.connecting = null
     /** 引擎是否已经启动（inprocess） */
     this.started = false
+    this.stopped = false
   }
 
   /** 引擎启动参数 */
@@ -86,6 +88,7 @@ export default class Shotium extends Renderer {
    * daemon 引擎：连上已有的守护进程，没有就拉起一个；断开后下次截图时重连
    */
   async connectDaemon() {
+    if (this.stopped) throw Error("shotium 已停止")
     if (this.client) return this.client
     if (!this.connecting) {
       this.connecting = shotium.daemon
@@ -93,7 +96,7 @@ export default class Shotium extends Renderer {
         .then(client => {
           this.client = client
           client.once("close", () => {
-            this.client = null
+            if (this.client === client) this.client = null
             logger.warn("shotium 守护进程连接已断开，下次截图时重连")
           })
           logger.info("shotium 引擎已连接 (守护进程)")
@@ -112,15 +115,16 @@ export default class Shotium extends Renderer {
    * @param options shotium 的 ScreenshotOptions / ScreenshotTilesOptions
    */
   async shot(method, options) {
+    if (this.stopped) throw Error("shotium 已停止")
     if (this.config.mode === "daemon") {
       const client = await this.connectDaemon()
       try {
         return await client[method](options)
       } catch (err) {
         /** 连接还在，说明是渲染本身的错误（选择器没匹配、超时等），原样抛出 */
-        if (!client.closed) throw err
+        if (this.stopped || !client.closed) throw err
         /** 连接断了才重连一次再试 */
-        this.client = null
+        if (this.client === client) this.client = null
         return await (await this.connectDaemon())[method](options)
       }
     }
@@ -176,6 +180,10 @@ export default class Shotium extends Renderer {
    * @return img 不做 segment 包裹；multiPage 时返回数组；失败返回 false
    */
   async screenshot(name, data = {}) {
+    return Renderer.withTpl(name, data, () => this.captureScreenshot(name, data))
+  }
+
+  async captureScreenshot(name, data) {
     const savePath = this.dealTpl(name, data)
     if (!savePath) return false
 
@@ -212,7 +220,8 @@ export default class Shotium extends Renderer {
       logger.error(`[图片生成][${name}] 图片生成失败`, err)
       return false
     } finally {
-      this.shoting.pop()
+      this.shoting.splice(this.shoting.indexOf(name), 1)
+      this.releaseMemory()
     }
 
     if (ret.length === 0 || !ret[0]) {
@@ -230,7 +239,6 @@ export default class Shotium extends Renderer {
       }
     }
 
-    this.releaseMemory()
     return data.multiPage ? ret : ret[0]
   }
 
@@ -265,7 +273,12 @@ export default class Shotium extends Renderer {
   /** 每 releaseMemoryEvery 张把引擎能重建的内存还给系统，对应 puppeteer 的定期重启 */
   releaseMemory() {
     const every = this.config.releaseMemoryEvery
-    if (!every || this.renderNum % every !== 0 || this.shoting.length > 0) return
+    if (this.stopped || every <= 0 || this.renderNum - this.lastRelease < every) return
+    if (this.shoting.length) {
+      Renderer.draining = true
+      return
+    }
+    this.lastRelease = this.renderNum
     if (this.config.mode === "daemon") {
       this.client?.releaseMemory({ releaseWorkingSet: false }).catch(() => {})
     } else if (this.started) {
@@ -287,7 +300,9 @@ export default class Shotium extends Renderer {
 
   /** 关闭引擎 */
   async stop() {
+    this.stopped = true
     if (this.config.mode === "daemon") {
+      await this.connecting?.catch(() => {})
       this.client?.close()
       this.client = null
       return

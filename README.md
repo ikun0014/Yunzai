@@ -2,7 +2,7 @@
 
 # TRSS-Yunzai
 
-Yunzai 应用端，支持多账号，支持协议端：OneBotv11、ComWeChat、GSUIDCore、ICQQ、QQBot、QQ频道、微信、KOOK、Telegram、Discord、OPQBot、Lagrange
+仅通过内置 ICQQ 接入 QQ，支持多账号。
 
 [![Stars](https://img.shields.io/github/stars/TimeRainStarSky/Yunzai?color=yellow&label=收藏)](../../stargazers)
 [![Downloads](https://img.shields.io/github/downloads/TimeRainStarSky/Yunzai/total?color=blue&label=下载)](../../archive/main.tar.gz)
@@ -13,258 +13,66 @@ Yunzai 应用端，支持多账号，支持协议端：OneBotv11、ComWeChat、G
 - 基于 [Miao-Yunzai](../../../../yoimiya-kokomi/Miao-Yunzai)
 - 开发文档：[docs 分支](../../tree/docs)
 
-## TRSS-Yunzai 后续计划
+项目仅供学习交流使用，严禁用于任何商业用途和非法行为。
 
-先刨坑，但也许会咕咕咕
+## 安装与启动
 
-- 完善现有协议端
-- 支持更多协议端
-
-项目仅供学习交流使用，严禁用于任何商业用途和非法行为
-
-## 安装教程
-
-<details><summary>脚本安装</summary>
-
-- [🌌 TRSS](https://TRSS.me)
-- [🔼 Vercel](https://TRSS-Script.Vercel.app)
-- [🐱 GitHub](https://TimeRainStarSky.GitHub.io/TRSS_Script)
-- [🇬 Gitee](https://Gitee.com/TimeRainStarSky/TRSS_Script)
-
-</details>
-
-<details><summary>手动安装</summary>
-
-> 环境准备：Windows/Linux/MacOS/Android  
-> [Node.js(>=v23.11)](https://nodejs.org), [Valkey](https://valkey.io), [Git](https://git-scm.com), [Chrome(可选)](https://google.cn/chrome)
-
-1. Git Clone 项目
+准备 Node.js 23.11 或更高版本、pnpm 和 Redis 或 Valkey。在本仓库根目录安装依赖。项目已将 `@icqqjs` 指向 GitHub Packages。若安装时报访问权限错误，先用有包读取权限的账号完成本机 npm 登录，凭据保存在用户配置中。
 
 ```sh
-git clone --depth 1 https://git.trss.me/Yunzai
+npm login --scope=@icqqjs --auth-type=legacy --registry=https://npm.pkg.github.com
 ```
-
-<details><summary>若无法访问，请根据网络情况选择镜像源</summary>
 
 ```sh
-git clone --depth 1 https://github.com/TimeRainStarSky/Yunzai
-git clone --depth 1 https://gitee.com/TimeRainStarSky/Yunzai
-git clone --depth 1 https://gitcode.com/TimeRainStarSky/Yunzai
+pnpm install
+node .
 ```
 
-</details>
+首次启动会在 `config/config/` 下补齐缺失的配置文件。没有配置 QQ 账号时进程仍可启动，控制台会提示填写账号。
 
-2. 安装 [pnpm](https://pnpm.io/zh/installation) 和依赖
+## 配置 ICQQ
 
-```sh
-cd Yunzai
-npm i -g pnpm
-pnpm i
+1. 编辑 `config/config/icqq.yaml`，将 `accounts: []` 替换为自己的账号列表。只用一个 QQ 时保留一项即可。
+
+```yaml
+accounts:
+  - uin: 123456789
+  - uin: 987654321
+platform: 3
+data_dir: data/icqq
+ignore_self: true
+reconn_interval: 5
 ```
 
-3. 前台运行
+2. 用 `node .` 在前台重新启动，按控制台提示用相应 QQ 扫码。每个账号的设备文件和二维码分别存放在 `data/icqq/<QQ号>/`。扫码等待两分钟，超时可重启后再试。若登录要求额外验证，请在本机交互式终端按提示完成。
+3. 私聊机器人发送 `#设置主人`，从本机日志获取验证码，在两分钟内回复。主人可用 `#状态`、`#日志` 和 `#错误日志` 查看运行情况，可从已在线的账号发送 `#Bot上线 账号` 或 `#Bot下线 账号`。
+
+公共选项可以在单个账号下覆盖。默认的 `platform: 3` 为手表协议，部分群事件不可用。安卓手机协议使用 `platform: 1`，需要密码时在相应账号下填写字符串类型的 `password`。若 ICQQ 提示需要签名服务，按所用协议配置 `sign_api_addr`。请妥善保管本地配置和账号数据，不要提交或转发密码、扫码图片和登录凭据。
+
+从旧版迁移时，请在上述配置中重新登记 QQ 号。内置 ICQQ 直接处理消息、通知和请求，原有协议插件、反向 WebSocket 接入和控制台聊天入口已停用。无需另装 ICQQ 插件。HTTP 文件服务保留，跨主机访问时请在 `config/config/server.yaml` 设置鉴权并启用 HTTPS。
 
 | 操作 | 命令 |
 | ---- | ---- |
-| 启动 | node . |
-| 停止 | node . stop |
-| 守护 | node . daemon |
+| 前台运行 | `node .` |
+| 停止前台进程 | `node . stop` |
+| 守护运行 | `node . daemon` |
+| PM2 启动 | `pnpm start` |
+| PM2 停止 | `pnpm stop` |
+| 查看 PM2 日志 | `pnpm log` |
 
-4. 使用 [pm2](https://pm2.keymetrics.io) 后台运行
+## 内存与掉线排查
 
-| 操作 | 命令 |
-| ---- | ---- |
-| 启动 | pnpm start |
-| 停止 | pnpm stop |
-| 日志 | pnpm log |
-
-5. 开机自启
-
-```sh
-pnpm start
-pnpm pm2 save
-pnpm pm2 startup
-```
-
-</details>
-
-<details><summary>Docker 安装</summary>
-
-```sh
-bash <(curl -L https://git.trss.me/Yunzai/raw/main/lib/tools/docker.sh)
-```
-
-<details><summary>镜像源</summary>
-
-```sh
-bash <(curl -L https://github.com/TimeRainStarSky/Yunzai/raw/main/lib/tools/docker.sh)
-bash <(curl -L https://gitee.com/TimeRainStarSky/Yunzai/raw/main/lib/tools/docker.sh)
-bash <(curl -L https://raw.gitcode.com/TimeRainStarSky/Yunzai/raw/main/lib/tools/docker.sh)
-```
-
-</details>
-
-| 参数 | 描述 | 默认值 |
-| ---- | ---- | ------ |
-| DIR | 安装文件夹 | $HOME/Yunzai |
-| CMD | 启动命令 | tsyz |
-| CMDPATH | 命令文件夹 | /usr/local/bin |
-| DKNAME | 容器名 | Yunzai |
-| DKURL | Docker 源 | docker.m.daocloud.io |
-| GITURL | GIT 源 | https://git.trss.me/Yunzai |
-| APTURL | APT 源 | mirrors.ustc.edu.cn |
-| APTDEP | APT 依赖 | chromium fonts-lxgw-wenkai fonts-noto-color-emoji |
-| NPMURL | NPM 源 | https://registry.npmmirror.com |
-
-- 参数修改方法
-
-```sh
-参数1="值1" 参数2="值2" bash <(x)
-```
-
-| 操作 | 命令 |
-| ---- | ---- |
-| 连接 | tsyz |
-| 断开 | Ctrl+P+Q |
-| 启动 | tsyz start |
-| 重启 | tsyz restart |
-| 停止 | tsyz stop |
-| 日志 | tsyz log 行数 |
-| 命令 | tsyz 命令 |
-
-</details>
-
-<details><summary>Windows 安装程序</summary>
-
-- [🐱 GitHub](https://GitHub.com/TimeRainStarSky/Yunzai-Windows-Installer/releases)
-- [🇬 GitCode](https://GitCode.com/TimeRainStarSky/Yunzai-Windows-Installer/releases)
-
-</details>
-
-## 使用教程
-
-未配置 `server.auth` 时，HTTP、HTTPS、WS 和 WSS 仅允许本机回环直连，请使用 `localhost` 或回环 IP。局域网、Docker 跨容器及经反向代理访问时，请在 `config/config/server.yaml` 中设置有效凭据，并使用 HTTPS 或 WSS。连接经代理或隧道转发后可能表现为回环直连，部署时应启用鉴权。
-
-1. 推荐安装插件(可选)
-
-```
-#安装genshin
-#安装miao-plugin
-#安装TRSS-Plugin
-```
-
-2. 启动协议端
-
-- [Philia - 新协议开发中](../../../../TRSSo/Yunzai-Philia-Plugin)
-
-<details><summary>WebSocket</summary><blockquote>
-
-<details><summary>OneBotv11</summary><blockquote>
-
-<details><summary>go-cqhttp</summary><blockquote>
-
-  下载运行 [go-cqhttp](https://docs.go-cqhttp.org)，选择反向 WebSocket，修改 `config.yml`，以下为必改项：
-
-  ```yaml
-  uin: 账号
-  password: '密码'
-  post-format: array
-  universal: ws://localhost:2536/OneBotv11
-  ```
-
-</blockquote></details>
-
-<details><summary>LLOneBot</summary><blockquote>
-
-  下载安装 [LLOneBot](https://github.com/LLOneBot/LLOneBot)，启用反向 WebSocket，添加地址：
-
-  ```
-  ws://localhost:2536/OneBotv11
-  ```
-
-</blockquote></details>
-
-<details><summary>Shamrock</summary><blockquote>
-
-  下载安装 [Shamrock](https://whitechi73.github.io/OpenShamrock)，启用被动 WebSocket，添加地址：
-
-  ```
-  ws://localhost:2536/OneBotv11
-  ```
-
-</blockquote></details>
-
-<details><summary>Lagrange</summary><blockquote>
-
-  下载运行 [Lagrange.OneBot](https://lagrangedev.github.io/Lagrange.Doc/Lagrange.OneBot)，修改 `appsettings.json` 中 `Implementations`：
-
-  ```json
-  {
-    "Type": "ReverseWebSocket",
-    "Host": "localhost",
-    "Port": 2536,
-    "Suffix": "/OneBotv11",
-    "ReconnectInterval": 5000,
-    "HeartBeatInterval": 5000,
-    "AccessToken": ""
-  }
-  ```
-
-</blockquote></details>
-
-</blockquote></details>
-
-<details><summary>ComWeChat</summary><blockquote>
-
-下载运行 [ComWeChat](https://justundertaker.github.io/ComWeChatBotClient)，修改 `.env`，以下为必改项：
-
-```python
-websocekt_type = "Backward"
-websocket_url = ["ws://localhost:2536/ComWeChat"]
-```
-
-<blockquote></details>
-
-<details><summary>GSUIDCore</summary><blockquote>
-
-下载运行 [GenshinUID 插件](https://docs.sayu-bot.com/LinkBots/AdapterList.html)，GSUIDCore 连接地址 修改为：
-
-```
-ws://localhost:2536/GSUIDCore
-```
-
-<blockquote></details>
-
-<details><summary>OPQBot</summary><blockquote>
-
-下载运行 [OPQBot](https://opqbot.com)，启动参数添加：
-
-```
--wsserver ws://localhost:2536/OPQBot
-```
-
-</blockquote></details>
-
-</blockquote></details>
-
-<details><summary>插件</summary>
-
-- [ICQQ](../../../Yunzai-ICQQ-Plugin)
-- [QQBot](../../../Yunzai-QQBot-Plugin)
-- [WeChat](../../../Yunzai-WeChat-Plugin)
-- [KOOK](../../../Yunzai-KOOK-Plugin)
-- [Telegram](../../../Yunzai-Telegram-Plugin)
-- [Discord](../../../Yunzai-Discord-Plugin)
-- [Route](../../../Yunzai-Route-Plugin)
-
-</details>
-
-3. 设置主人：发送 `#设置主人`，日志获取验证码并发送
+- `#状态` 显示 Node 进程内存、JS 堆、外部内存和截图队列。HTTP 健康检查 `/status` 返回运行秒数 `uptime`、在线账号数 `online` 和进程内存字节数 `memory`。
+- 新安装默认关闭常驻群成员缓存。已有配置保持原值，群较多时可以在 `config/config/bot.yaml` 设置 `cache_group_member: false`。依赖完整群成员缓存的插件可按需开启。
+- `config/config/renderer.yaml` 默认允许同时截图 2 次、等待 32 次，缓存 128 个模板。分别修改 `concurrency`、`queue_size` 和 `template_cache_size` 后重启生效。超过等待上限的截图会被跳过。
+- 日志命令每次最多返回最近 1000 条、合计约 1 MiB，单行最多 64 KiB。Redis 不可用期间会跳过消息统计。
+- 词条插件会保留全局词条和最近使用的 128 个空闲群，淘汰后按需重新读取。等待账号重连的消息每个账号最多暂存 32 条，从第一条开始最多等待 5 分钟。
+- 意外离线时可对照同一时刻的 ICQQ 下线原因、进程退出信号和 PM2 日志。`config/pm2.yaml` 中的 `max_memory_restart: 512M` 会让 PM2 在进程内存超过阈值时自动重启。仅凭一次掉线无法判断账号状态。
 
 ## 开发文档
 
 - [类型库](https://github.com/KaguyaJs/TRSS-Yunzai-Types)
-- [oicq](https://oicqjs.github.io/oicq)
+- 本项目所用 ICQQ 的接口定义见 `node_modules/@icqqjs/icqq/lib/client.d.ts` 和 `events.d.ts`。
 
 ## 班级群(¿
 

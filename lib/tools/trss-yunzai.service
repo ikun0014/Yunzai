@@ -1,0 +1,23 @@
+# 由 pnpm run systemd:install 生成，自定义设置请使用 systemctl --user edit trss-yunzai.service。
+[Unit]
+Description=TRSS-Yunzai
+
+[Service]
+Type=exec
+WorkingDirectory=@WORKDIR@
+Environment=@PATH@
+UnsetEnvironment=app_type
+ExecStart=/usr/bin/env node app.js systemd
+Restart=always
+RestartSec=5s
+# Bot.exit() 主动停止时返回 255，Bot.restart() 返回 0。
+SuccessExitStatus=255
+RestartPreventExitStatus=255
+# 先让主进程完成插件和 Redis 清理，再回收剩余子进程。
+KillMode=mixed
+TimeoutStopSec=20s
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

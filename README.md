@@ -45,7 +45,7 @@ node . setup
 
 单独打开向导时无需启动 Redis。每次可设置一个账号，输入已登记的 QQ 号可修改该账号。留空保留原签名地址，输入 `-` 清除该账号的签名地址。新增主人会保留已有主人。单独运行向导只保存配置，之后需启动或重启机器人。
 
-密码和签名地址在输入时隐藏，保存后以明文存放在本机 `config/config/icqq.yaml`。主人设置保存在 `config/config/other.yaml`。PM2、守护进程和非交互式终端跳过向导，可先在本机运行向导或手动准备配置。
+密码和签名地址在输入时隐藏，保存后以明文存放在本机 `config/config/icqq.yaml`。主人设置保存在 `config/config/other.yaml`。systemd 服务、守护进程和非交互式终端会跳过向导，可先在本机运行向导或手动准备配置。
 
 ## 登录验证
 
@@ -80,14 +80,40 @@ reconn_interval: 5
 
 从旧版迁移时，请在上述配置中重新登记 QQ 号。内置 ICQQ 直接处理消息、通知和请求，原有协议插件、反向 WebSocket 接入和控制台聊天入口已停用。无需另装 ICQQ 插件。HTTP 文件服务保留，跨主机访问时请在 `config/config/server.yaml` 设置鉴权并启用 HTTPS。
 
+## 用 systemd 后台运行
+
+在 Linux 上用运行机器人的账号登录，以下命令使用该账号的 systemd 用户服务。迁移前请先停止原来的 `TRSS-Yunzai` 进程并取消旧的自启设置，避免重复登录或抢占端口。首次登录建议先用 `node .` 完成验证，按 Ctrl+C 退出后再启动服务。
+
+在项目根目录执行以下命令。
+
+```sh
+pnpm run systemd:install
+pnpm start
+pnpm log
+```
+
+安装命令将当前项目目录和 Node.js 等命令的搜索路径写入 `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/trss-yunzai.service`，然后重新加载用户服务。移动项目或切换 Node.js 安装目录后，重新运行 `pnpm run systemd:install` 和 `pnpm restart`。安装会覆盖同名文件，自定义设置请用 `systemctl --user edit trss-yunzai.service`。
+
+如需开机自启并在退出登录后保持运行，执行以下命令。开启 linger 会影响当前账号的所有用户服务。
+
+```sh
+loginctl enable-linger "$(id -un)"
+systemctl --user enable --now trss-yunzai.service
+```
+
+服务异常退出或收到 `#重启` 后，systemd 会在 5 秒后重新启动。用 `pnpm stop` 或 `#停止` 可让服务保持停止，已设置的开机自启仍然有效。
+
 | 操作 | 命令 |
 | ---- | ---- |
 | 前台运行 | `node .` |
 | 停止前台进程 | `node . stop` |
 | 守护运行 | `node . daemon` |
-| PM2 启动 | `pnpm start` |
-| PM2 停止 | `pnpm stop` |
-| 查看 PM2 日志 | `pnpm log` |
+| 启动服务 | `pnpm start` |
+| 停止服务 | `pnpm stop` |
+| 重启服务 | `pnpm restart` |
+| 查看服务状态 | `pnpm run status` |
+| 查看最近 100 行并跟踪服务日志 | `pnpm log` |
+| 停止服务并取消自启 | `systemctl --user disable --now trss-yunzai.service` |
 
 ## 内存与掉线排查
 
@@ -96,7 +122,7 @@ reconn_interval: 5
 - `config/config/renderer.yaml` 默认允许同时截图 2 次、等待 32 次，缓存 128 个模板。分别修改 `concurrency`、`queue_size` 和 `template_cache_size` 后重启生效。超过等待上限的截图会被跳过。
 - 日志命令每次最多返回最近 1000 条、合计约 1 MiB，单行最多 64 KiB。Redis 不可用期间会跳过消息统计。
 - 词条插件会保留全局词条和最近使用的 128 个空闲群，淘汰后按需重新读取。等待账号重连的消息每个账号最多暂存 32 条，从第一条开始最多等待 5 分钟。
-- 意外离线时可对照同一时刻的 ICQQ 下线原因、进程退出信号和 PM2 日志。`config/pm2.yaml` 中的 `max_memory_restart: 512M` 会让 PM2 在进程内存超过阈值时自动重启。仅凭一次掉线无法判断账号状态。
+- 意外离线时可用 `pnpm log` 对照同一时刻的 ICQQ 下线原因和进程退出信号。默认服务已取消原先的 512 MiB 自动重启阈值。若自行设置 systemd 的 `MemoryMax`，请为服务拉起的浏览器和 Redis 子进程也预留内存。
 
 ## 开发文档
 

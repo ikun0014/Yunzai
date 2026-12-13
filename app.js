@@ -19,8 +19,8 @@ switch (mode) {
     console.log("守护进程已停止")
     process.exit()
   }
-  case "pm2":
-    global.start_type = "pm2"
+  case "systemd":
+    global.start_type = "systemd"
     break
   case "start":
     global.start_type = "external"

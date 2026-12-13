@@ -1,4 +1,5 @@
-switch (process.env.app_type || process.argv[2]) {
+const mode = process.env.app_type || process.argv[2]
+switch (mode) {
   case "stop": {
     const cfg = (await import("./lib/config/config.js")).default
     await fetch(`http://localhost:${cfg.server.port}/exit`, {
@@ -27,5 +28,16 @@ switch (process.env.app_type || process.argv[2]) {
   default:
     global.start_type = "internal"
 }
-global.Bot = new (await import("./lib/bot.js")).default()
-Bot.run()
+
+// 在配置缓存、文件监听和 Redis 启动之前完成设置，后台运行时不等待终端输入。
+const interactive = (!mode || mode === "dev") && process.stdin.isTTY && process.stdout.isTTY
+let start = true
+if (mode === "setup" || interactive) {
+  const { setup } = await import("./lib/tools/setup.js")
+  const ready = await setup(mode === "setup")
+  start = ready && mode !== "setup"
+}
+if (start) {
+  global.Bot = new (await import("./lib/bot.js")).default()
+  Bot.run()
+}

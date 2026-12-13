@@ -1,4 +1,4 @@
-# 首次运行后编辑 config/config/icqq.yaml，重启生效。每个账号使用独立的数据目录。
+# 在终端运行 node . setup 打开设置向导，也可直接编辑 config/config/icqq.yaml，重启生效。
 # accounts:
 #   - uin: 123456789
 #   - uin: 987654321

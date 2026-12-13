@@ -30,14 +30,16 @@ node .
 
 ## ICQQ 设置向导
 
-首次在交互式终端运行 `node .` 或 `pnpm dev`，如果还没有登记账号，设置向导会自动打开。
+首次启动直接运行 `node .`。没有有效的机器人 QQ 号时，终端会自动打开向导，保存后继续启动。已有账号时直接登录。
 
-1. 输入机器人的 QQ 号。回车使用默认的手表扫码登录，或输入 `1` 选择安卓手机并填写密码。
+`pnpm dev`、`node . start` 和 `node . daemon` 也会在交互式终端自动检查账号。安装好 systemd 用户服务后，直接运行 `pnpm start` 或 `pnpm restart` 即可。向导在当前终端完成，取消后不会启动或重启服务。
+
+1. 输入机器人的 QQ 号。回车使用默认的手表扫码登录，或输入 `1` 选择安卓手机、`2` 选择安卓平板并填写密码。
 2. 根据需要填写签名服务地址。暂时不用可以直接回车。
 3. 输入你平时发送指令的 QQ 号，将它设为主人。跳过此步也可以在上线后私聊机器人发送 `#设置主人`，从本机日志获取验证码并在两分钟内回复。
-4. 核对账号和主人权限，输入 `y` 保存并继续启动。选择扫码登录时，按终端提示使用对应的 QQ 扫码。确认前按 Ctrl+C 取消，配置不会写入。
+4. 核对账号和主人权限，输入 `y` 保存并继续启动。选择扫码登录时，按提示使用对应的 QQ 扫码。确认前按 Ctrl+C 取消，配置不会写入。
 
-以后添加账号或修改已有账号，运行以下命令，也可以用 `pnpm run setup`。
+以后需要单独添加或修改账号时，可以用以下命令或 `pnpm run setup` 打开向导。
 
 ```sh
 node . setup
@@ -45,7 +47,7 @@ node . setup
 
 单独打开向导时无需启动 Redis。每次可设置一个账号，输入已登记的 QQ 号可修改该账号。留空保留原签名地址，输入 `-` 清除该账号的签名地址。新增主人会保留已有主人。单独运行向导只保存配置，之后需启动或重启机器人。
 
-密码和签名地址在输入时隐藏，保存后以明文存放在本机 `config/config/icqq.yaml`。主人设置保存在 `config/config/other.yaml`。systemd 服务、守护进程和非交互式终端会跳过向导，可先在本机运行向导或手动准备配置。
+密码和签名地址在输入时隐藏，保存后以明文存放在本机 `config/config/icqq.yaml`。主人设置保存在 `config/config/other.yaml`。直接使用 `systemctl`、开机自启或在非交互式环境中运行时，需提前准备账号配置。
 
 ## 登录验证
 
@@ -82,7 +84,7 @@ reconn_interval: 5
 
 ## 用 systemd 后台运行
 
-在 Linux 上用运行机器人的账号登录，以下命令使用该账号的 systemd 用户服务。迁移前请先停止原来的 `TRSS-Yunzai` 进程并取消旧的自启设置，避免重复登录或抢占端口。首次登录建议先用 `node .` 完成验证，按 Ctrl+C 退出后再启动服务。
+在 Linux 上用运行机器人的账号登录，以下命令使用该账号的 systemd 用户服务。迁移前请先停止原来的 `TRSS-Yunzai` 进程并取消旧的自启设置，避免重复登录或抢占端口。
 
 在项目根目录执行以下命令。
 
@@ -91,6 +93,8 @@ pnpm run systemd:install
 pnpm start
 pnpm log
 ```
+
+用 `pnpm log` 查看登录提示。若首次登录需要在终端输入验证码，可先用 `pnpm stop` 停止服务，运行 `node .` 完成验证，按 Ctrl+C 退出后再运行 `pnpm start`。
 
 安装命令将当前项目目录和 Node.js 等命令的搜索路径写入 `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/trss-yunzai.service`，然后重新加载用户服务。移动项目或切换 Node.js 安装目录后，重新运行 `pnpm run systemd:install` 和 `pnpm restart`。安装会覆盖同名文件，自定义设置请用 `systemctl --user edit trss-yunzai.service`。
 

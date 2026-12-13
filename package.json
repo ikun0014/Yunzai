@@ -11,9 +11,9 @@
     "dev": "node . dev",
     "web": "node lib/tools/web.js",
     "systemd:install": "node lib/tools/install-systemd.js && systemctl --user daemon-reload",
-    "start": "systemctl --user start trss-yunzai.service",
+    "start": "node lib/tools/ensure-account.js && systemctl --user start trss-yunzai.service",
     "stop": "systemctl --user stop trss-yunzai.service",
-    "restart": "systemctl --user restart trss-yunzai.service",
+    "restart": "node lib/tools/ensure-account.js && systemctl --user restart trss-yunzai.service",
     "status": "systemctl --user status trss-yunzai.service",
     "log": "journalctl --user-unit=trss-yunzai.service -n 100 -f",
     "lint": "git ls-files '*.js'|xargs prettier --write --list-different"

@@ -1,4 +1,4 @@
-# 在终端运行 node . setup 打开设置向导，也可直接编辑 config/config/icqq.yaml，重启生效。
+# 首次在终端运行 node . 时会自动引导配置账号，也可直接编辑 config/config/icqq.yaml。
 # accounts:
 #   - uin: 123456789
 #   - uin: 987654321
@@ -6,7 +6,7 @@
 #     password: ""  # 可选，只在本地用户配置填写
 accounts: []
 
-# 公共 ICQQ 客户端选项，各账号可单独覆盖。3 为手表扫码登录，1 为安卓手机
+# 公共 ICQQ 客户端选项，各账号可单独覆盖。1 为安卓手机，2 为安卓平板，3 为手表扫码
 platform: 3
 data_dir: data/icqq
 ignore_self: true
